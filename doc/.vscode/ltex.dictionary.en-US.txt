@@ -1,0 +1,6 @@
+MimbleWimble-like
+UTxOs
+subgraph
+hashpower
+blockspace
+hashrate

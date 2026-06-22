@@ -1,0 +1,4 @@
+/target
+/randomx
+.vscode/
+Cargo.lock
