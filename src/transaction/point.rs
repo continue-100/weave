@@ -11,7 +11,7 @@ use derive_more::Add;
 use rand::{TryRng, rngs::SysRng};
 
 /// Serializable Ristretto Point
-#[derive(Debug, PartialEq, Eq, Clone, Copy, Default, Add)]
+#[derive(Add, Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct Point(pub RistrettoPoint);
 
 impl Hash for Point {

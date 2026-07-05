@@ -1,3 +1,3 @@
 pub mod block;
-mod state;
+pub mod node;
 pub mod transaction;

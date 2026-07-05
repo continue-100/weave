@@ -45,7 +45,7 @@ impl Add for Kernel {
     }
 }
 
-#[derive(Debug, BorshSerialize, BorshDeserialize)]
+#[derive(BorshDeserialize, BorshSerialize, Debug)]
 pub struct Message {
     excess_pubkey: Point,
     nonce_pubkey: Point,

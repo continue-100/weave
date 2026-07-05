@@ -1,17 +1,16 @@
 use crate::{
     transaction::kernel::Kernel,
-    transaction::{Input, Output, Value},
+    transaction::{Input, Output},
 };
-use anyhow::{Context, Result};
+use anyhow::Result;
 use blake3::{Hash, hash};
 use borsh::{BorshDeserialize, BorshSerialize};
-use derive_more::Into;
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashSet,
     fmt::{Debug, Display, Formatter},
 };
 
-#[derive(Debug, Clone, Default, BorshSerialize, BorshDeserialize)]
+#[derive(BorshDeserialize, BorshSerialize, Clone, Debug, Default, PartialEq)]
 pub struct Block {
     pub header: Header,
     inputs: HashSet<Input>,
@@ -19,9 +18,15 @@ pub struct Block {
     pub kernels: HashSet<Kernel>,
 }
 
-pub type Height = u32;
+impl Block {
+    pub fn hash(&self) -> Result<WHash> {
+        WHash::new(self)
+    }
+}
 
-#[derive(Debug, Clone, BorshSerialize, BorshDeserialize)]
+pub type Height = u64;
+
+#[derive(BorshDeserialize, BorshSerialize, Clone, Debug, PartialEq, Eq)]
 pub struct Header {
     // Graph
     pub ancestry: [Option<WHash>; 3],
@@ -41,7 +46,7 @@ pub struct Header {
 }
 
 /// See ![Types of elastic deforms](../doc/img/elastic.webp).
-#[derive(Debug, Clone, Copy, BorshSerialize, BorshDeserialize)]
+#[derive(BorshDeserialize, BorshSerialize, Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ElasticBlock {
     ExpansionIgniter,
     ExpansionRatifier,
@@ -65,7 +70,7 @@ impl Default for Header {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, BorshSerialize, BorshDeserialize, Hash)]
+#[derive(BorshDeserialize, BorshSerialize, Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub struct Version {
     pub major: u16,
     pub minor: u16,
@@ -94,7 +99,7 @@ impl Default for Version {
     PartialEq,
     Eq,
     Default,
-    Into,
+    derive_more::Into,
     derive_more::From,
 )]
 pub struct Time(u64);
@@ -111,14 +116,22 @@ impl Time {
 
 ///TODO PoW, replace with RandomX hash
 #[cfg(debug_assertions)]
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Hash, PartialEq, Eq)]
 pub struct WHash(Hash);
 
 impl WHash {
     /// Deterministic lightweight hash for tests
-    #[cfg(debug_assertions)]
+    #[cfg(debug_assertions)] // for now
     pub fn new(block: &Block) -> Result<Self> {
         Ok(Self(hash(&borsh::to_vec(&block)?)))
+    }
+}
+
+#[cfg(debug_assertions)]
+impl Default for WHash {
+    /// Pre-genesis blockless hash, used as null sentinel.
+    fn default() -> Self {
+        Self(Hash::from_bytes([0u8; 32]))
     }
 }
 
@@ -157,7 +170,7 @@ impl Display for WHash {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
+#[derive(BorshDeserialize, BorshSerialize, Clone, Copy, Debug, Eq, PartialEq)]
 pub struct EpochDetails {
     pub version: Version,
     pub epoch_ancestry: [WHash; 2],
@@ -179,57 +192,40 @@ impl Default for EpochDetails {
 }
 
 //TODO PoW
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, BorshSerialize, BorshDeserialize)]
+#[derive(BorshDeserialize, BorshSerialize, Clone, Copy, Debug, Default, Eq, PartialEq)]
 #[cfg(debug_assertions)]
 pub struct Target;
 #[cfg(debug_assertions)]
-pub type Work = u32;
+pub type Work = Height;
 
 //TODO RandomX cache seed
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, BorshSerialize, BorshDeserialize)]
+#[derive(BorshDeserialize, BorshSerialize, Clone, Copy, Debug, Default, Eq, PartialEq)]
 #[cfg(debug_assertions)]
 pub struct Seed;
 
-#[derive(Clone)]
-pub struct BlockMetadata {
-    pub node: petgraph::graph::NodeIndex,
-    pub block: Block,
-    pub work: Work,
-    /// Sum of Transaction Kernel's in this block
-    pub aggregates: Aggregate,
-}
-
-#[derive(Debug, Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub struct Aggregate(pub Input, pub Output, pub Kernel);
 
 impl Aggregate {
-    pub fn new(from: &Block) -> Self {
-        Self(
-            from.inputs
-                .iter()
-                .fold(Input::default(), |acc, input| acc + *input),
-            from.outputs
-                .iter()
-                .fold(Output::default(), |acc, output| acc + *output),
-            from.kernels
-                .iter()
-                .fold(Kernel::default(), |acc, kernel| acc + *kernel),
-        )
+    pub fn all(from: &Block) -> Self {
+        Self(Self::inputs(from), Self::outputs(from), Self::kernels(from))
     }
-}
-pub fn get_block_metadata(
-    set: &HashMap<WHash, BlockMetadata>,
-    work_hash: WHash,
-) -> Result<&BlockMetadata> {
-    set.get(&work_hash)
-        .context(format!("Block {} not found.", work_hash))
-}
 
-impl Debug for BlockMetadata {
-    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Metadata")
-            .field("Block", &WHash::new(&self.block))
-            .field("Node", &self.node)
-            .finish()
+    fn inputs(from: &Block) -> Input {
+        from.inputs
+            .iter()
+            .fold(Input::default(), |acc, input| acc + *input)
+    }
+
+    fn outputs(from: &Block) -> Output {
+        from.outputs
+            .iter()
+            .fold(Output::default(), |acc, output| acc + *output)
+    }
+
+    fn kernels(from: &Block) -> Kernel {
+        from.kernels
+            .iter()
+            .fold(Kernel::default(), |acc, kernel| acc + *kernel)
     }
 }

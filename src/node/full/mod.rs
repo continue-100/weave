@@ -1,97 +1,53 @@
-use crate::block::{
-    Aggregate, Block, BlockMetadata, EpochDetails, Height, WHash, Work, get_block_metadata,
+use crate::{
+    block::{Aggregate, Block, EpochDetails, Height, WHash, Work},
+    node::{EData, LateralDirection},
 };
 use anyhow::{Context, Ok, Result, bail};
 use petgraph::{Direction, stable_graph::StableDiGraph, visit::EdgeRef};
 use std::{
     collections::{HashMap, HashSet},
-    fmt::{Debug, Display},
+    fmt::{Debug, Formatter},
 };
 
-struct EData {
-    active: bool,
-    pub direction: EDirection,
+#[derive(Clone)]
+pub struct BlockMetadata {
+    pub node: petgraph::graph::NodeIndex,
+    pub block: Block,
+    pub work: Work,
+    /// Sum of Transaction Kernel's in this block
+    pub aggregates: Aggregate,
 }
 
-impl Display for EData {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let direction = match self.direction {
-            EDirection::Left => "Left",
-            EDirection::Right => "Right",
-            EDirection::Down => "Down",
-        };
+pub fn get_block_metadata(
+    set: &HashMap<WHash, BlockMetadata>,
+    work_hash: WHash,
+) -> Result<&BlockMetadata> {
+    set.get(&work_hash)
+        .context(format!("Block {} not found.", work_hash))
+}
 
-        write!(
-            f,
-            "{}",
-            direction.to_owned() + if self.active { ", active" } else { "" }
-        )
+impl Debug for BlockMetadata {
+    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Metadata")
+            .field("Block", &WHash::new(&self.block))
+            .field("Node", &self.node)
+            .finish()
     }
 }
 
-impl Debug for EData {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let direction = match self.direction {
-            EDirection::Left => "Left",
-            EDirection::Right => "Right",
-            EDirection::Down => "Down",
-        };
-
-        write!(
-            f,
-            "{}",
-            direction.to_owned() + if self.active { ", active" } else { "" }
-        )
-    }
+pub struct FullStore {
+    start: Height,
+    dag: StableDiGraph<WHash, EData>,
+    set: HashMap<WHash, BlockMetadata>,
+    current_epoch: EpochDetails,
 }
 
-#[derive(Debug, PartialEq, Eq)]
-enum EDirection {
-    Left,
-    Right,
-    Down,
-}
-
-struct BlockStore {
-    pub start: Height,
-    pub dag: StableDiGraph<WHash, EData>,
-    pub set: HashMap<WHash, BlockMetadata>,
-    pub current_epoch: EpochDetails,
-}
-
-impl BlockStore {
-    pub fn new(init_block: Block) -> Result<Self> {
-        let mut dag = StableDiGraph::new();
-        let hash = WHash::new(&init_block)?;
-        let node = dag.add_node(hash);
-        let mut set = HashMap::new();
-        let current_epoch = init_block
-            .header
-            .epoch
-            .context("`init_block` must be epochal")?;
-        let start = init_block.header.height;
-        let aggregates = Aggregate::new(&init_block);
-        set.insert(
-            hash,
-            BlockMetadata {
-                node,
-                block: init_block,
-                work: Work::from(0u32),
-                aggregates,
-            },
-        );
-        Ok(Self {
-            start,
-            dag,
-            set,
-            current_epoch,
-        })
-    }
-
-    pub fn genesis_attach(&mut self, block: Block) {
-        let hash = WHash::new(&block).expect("Malformed Genesis");
+/// The full node has a block store with the complete DLT DAG, ensuring any transition keeps it well-formed
+impl FullStore {
+    fn genesis_attach(&mut self, block: Block) {
+        let hash = block.hash().expect("Malformed Genesis");
         let node = self.dag.add_node(hash);
-        let aggregates = Aggregate::new(&block);
+        let aggregates = Aggregate::all(&block);
         self.set.insert(
             hash,
             BlockMetadata {
@@ -104,11 +60,11 @@ impl BlockStore {
     }
 
     /// To be called when a block and all its parents are discovered as part of the graph
-    /// The `header.ancestry` must be valid to update graph structure.
-    fn attach(&mut self, mut block: Block, work: Work) -> Result<()> {
-        let hash = WHash::new(&block)?;
+    /// Constructs and inserts BlockMetadata for provided block.
+    fn attach(&mut self, block: Block, work: Work) -> Result<()> {
+        let hash = block.hash()?;
         let node = self.dag.add_node(hash);
-        let aggregates = Aggregate::new(&block);
+        let aggregates = Aggregate::all(&block);
 
         let [Some(l), None, Some(r)] = block.header.ancestry else {
             todo!("Elasticity not supported yet")
@@ -117,10 +73,6 @@ impl BlockStore {
         let l_meta = get_block_metadata(&self.set, l)?;
         let r_meta = get_block_metadata(&self.set, r)?;
 
-        // Kernels percolated here
-        block.header.percolated =
-            l_meta.block.header.percolated + r_meta.block.header.percolated + aggregates.2;
-
         macro_rules! make_edges {
             ($active:literal) => {{
                 self.dag.add_edge(
@@ -128,7 +80,7 @@ impl BlockStore {
                     node,
                     EData {
                         active: $active,
-                        direction: EDirection::Right,
+                        direction: LateralDirection::Right,
                     },
                 );
                 self.dag.add_edge(
@@ -136,7 +88,7 @@ impl BlockStore {
                     node,
                     EData {
                         active: $active,
-                        direction: EDirection::Left,
+                        direction: LateralDirection::Left,
                     },
                 );
             }};
@@ -146,12 +98,12 @@ impl BlockStore {
             self.dag
                 .edges_directed(l_meta.node, Direction::Outgoing)
                 .find(|edge_l| {
-                    edge_l.weight().active && edge_l.weight().direction == EDirection::Right
+                    edge_l.weight().active && edge_l.weight().direction == LateralDirection::Right
                 }),
             self.dag
                 .edges_directed(r_meta.node, Direction::Outgoing)
                 .find(|edge_r| {
-                    edge_r.weight().active && edge_r.weight().direction == EDirection::Left
+                    edge_r.weight().active && edge_r.weight().direction == LateralDirection::Left
                 }),
         ] {
             [Some(e_l), Some(e_r)] => {
@@ -217,11 +169,37 @@ impl BlockStore {
             .all(|e| e.weight().active))
     }
 
-    /// rustc wrongly doesn't allow generic const params to have defaults, making me separate this not two calls.
-    fn walk<'a, F>(
+    fn new(init_block: Block) -> Result<Self> {
+        let mut dag = StableDiGraph::new();
+        let hash = init_block.hash()?;
+        let node = dag.add_node(hash);
+        let mut set = HashMap::new();
+        let current_epoch = init_block
+            .header
+            .epoch
+            .context("`init_block` must be epochal")?;
+        let start = init_block.header.height;
+        let aggregates = Aggregate::all(&init_block);
+        set.insert(
+            hash,
+            BlockMetadata {
+                node,
+                block: init_block,
+                work: Work::from(0u32),
+                aggregates,
+            },
+        );
+        Ok(Self {
+            start,
+            dag,
+            set,
+            current_epoch,
+        })
+    }
+
+    fn walk<'a, F, const PARENTS: bool>(
         &'a self,
         block: WHash,
-        parents: bool,
         mut update_set: F,
     ) -> Result<impl Iterator<Item = Result<HashSet<WHash>>> + 'a>
     where
@@ -240,14 +218,14 @@ impl BlockStore {
                         Result::Ok(meta) => {
                             for edge in self.dag.edges_directed(
                                 meta.node,
-                                if parents {
+                                if PARENTS {
                                     Direction::Incoming
                                 } else {
                                     Direction::Outgoing
                                 },
                             ) {
                                 next.insert(
-                                    self.dag[if parents {
+                                    self.dag[if PARENTS {
                                         edge.source()
                                     } else {
                                         edge.target()
@@ -279,7 +257,7 @@ impl BlockStore {
     //     p3   p4   p5     // iter 2: [p3, p4, p5]
     //  ...  ...  ...  ...
     //  p(n-2) p(n-1) p(n)  // iter i
-    pub fn walk_up<'a, F>(
+    fn walk_up<'a, F>(
         &'a self,
         block: WHash,
         update_set: F,
@@ -287,7 +265,7 @@ impl BlockStore {
     where
         F: FnMut(&mut HashSet<WHash>) -> Result<()> + 'a,
     {
-        self.walk(block, true, update_set)
+        self.walk::<_, true>(block, update_set)
     }
 
     /// Returns a iterator of HashSets with all children's WHash of the block supplied.
@@ -299,7 +277,7 @@ impl BlockStore {
     //     c3   c4   c5     // iter 2: [c3, c4, c5]
     //  ...  ...  ...  ...
     //  c(n-2) c(n-1) c(n)  // iter i
-    pub fn walk_down<'a, F>(
+    fn walk_down<'a, F>(
         &'a self,
         block: WHash,
         update_set: F,
@@ -307,11 +285,11 @@ impl BlockStore {
     where
         F: FnMut(&mut HashSet<WHash>) -> Result<()> + 'a,
     {
-        self.walk(block, false, update_set)
+        self.walk::<_, false>(block, update_set)
     }
 }
 
-impl Debug for BlockStore {
+impl Debug for FullStore {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "{}", petgraph::dot::Dot::new(&self.dag))
     }
@@ -321,7 +299,7 @@ impl Debug for BlockStore {
 mod tests {
     use super::*;
 
-    type TestContext = Result<(Block, Block, Block, Block, Block, Block, BlockStore)>;
+    type TestContext = Result<(Block, Block, Block, Block, Block, Block, FullStore)>;
 
     fn init_test_state() -> TestContext {
         let mut a = Block::default();
@@ -333,8 +311,8 @@ mod tests {
         // Ensure genesis block is epochal for initialization in tests.
         a.header.epoch = Some(EpochDetails::default());
 
-        let (a_hash, b_hash, c_hash) = (WHash::new(&a)?, WHash::new(&b)?, WHash::new(&c)?);
-        let mut store = BlockStore::new(a.clone()).expect("BlockStore init");
+        let (a_hash, b_hash, c_hash) = (a.hash()?, b.hash()?, c.hash()?);
+        let mut store = FullStore::new(a.clone()).expect("BlockStore init");
 
         store.genesis_attach(b.clone());
         store.genesis_attach(c.clone());
@@ -375,9 +353,9 @@ mod tests {
         grandchild.header.height = 1;
         grandchild.header.timestamp = 1.into();
         grandchild.header.ancestry = [
-            Some(WHash::new(&child_ab).expect("Wrong child_ab")),
+            Some(child_ab.hash().expect("Wrong child_ab")),
             None,
-            Some(WHash::new(&child_bc).expect("Wrong child_bc")),
+            Some(child_bc.hash().expect("Wrong child_bc")),
         ];
         dbg!(petgraph::dot::Dot::new(&store.dag));
         assert!(store.attach(grandchild.clone(), Work::from(1u32)).is_ok());
@@ -387,17 +365,15 @@ mod tests {
         forkchild.header.timestamp = 1.into();
         forkchild.header.nonce = 1;
         forkchild.header.ancestry = [
-            Some(WHash::new(&child_ab).expect("Wrong child_ab")),
+            Some(child_ab.hash().expect("Wrong child_ab")),
             None,
-            Some(WHash::new(&child_bc).expect("Wrong child_bc")),
+            Some(child_bc.hash().expect("Wrong child_bc")),
         ];
         assert!(store.attach(forkchild, Work::from(0u32)).is_ok());
 
         dbg!(
             store
-                .walk_up(WHash::new(&grandchild).expect("Wrong grandchild"), |_| Ok(
-                    ()
-                ))
+                .walk_up(grandchild.hash().expect("Wrong grandchild"), |_| Ok(()))
                 .expect("broken DAG")
                 .collect::<Vec<_>>(),
             "--- DOT part_dag ---\n",

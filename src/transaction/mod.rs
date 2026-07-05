@@ -1,15 +1,14 @@
-use anyhow::{Context, Result, bail};
+use crate::transaction::{
+    kernel::{Kernel, Message},
+    point::{Point, commit, random_scalar},
+};
+use anyhow::{Context, Result, bail, ensure};
 use borsh::{BorshDeserialize, BorshSerialize};
 use curve25519_dalek::{RistrettoPoint, Scalar};
 use derive_more::Add;
 use std::{
     collections::HashSet,
     ops::{Add, Sub},
-};
-
-use crate::transaction::{
-    kernel::{Kernel, Message},
-    point::{Point, commit, random_scalar},
 };
 
 pub(crate) mod kernel;
@@ -48,7 +47,7 @@ impl Sub for Value {
 }
 
 /// Basic MimbleWimble Transaction with public spends.
-#[derive(Debug, BorshDeserialize, BorshSerialize)]
+#[derive(BorshDeserialize, BorshSerialize, Debug)]
 pub struct Transaction {
     ins: HashSet<Input>,
     outs: HashSet<Output>,
@@ -59,24 +58,19 @@ impl Transaction {
     pub fn verify(&self) -> Result<()> {
         let mut fee_val = [0u8; 32];
         fee_val[16..].copy_from_slice(&self.kernel.fee.0.to_le_bytes());
-        if self
-            .outs
-            .iter()
-            .try_fold(RistrettoPoint::default(), |acc, o| {
-                Ok::<_, anyhow::Error>(acc + o.0.0)
-            })?
-            - self
-                .ins
+        ensure!(
+            self.outs
                 .iter()
-                .try_fold(RistrettoPoint::default(), |acc, i| {
-                    Ok::<_, anyhow::Error>(acc + i.0.0)
-                })?
-            - Scalar::from_bytes_mod_order(fee_val) * Point::h().0
-            != self.kernel.excess.0
-        // Sum of inputs - Sum of outputs != Excess
-        {
-            bail!("Verification failed, does not sum up");
-        }
+                .try_fold(RistrettoPoint::default(), |acc, o| anyhow::Ok(acc + o.0.0))?
+                - self
+                    .ins
+                    .iter()
+                    .try_fold(RistrettoPoint::default(), |acc, i| anyhow::Ok(acc + i.0.0))?
+                - Scalar::from_bytes_mod_order(fee_val) * Point::h().0
+                == self.kernel.excess.0,
+            "Verification failed, arithmetic doesn't sum up"
+        );
+        // Sum of inputs - Sum of outputs - Fees != Excess
 
         verify_schnorr(
             &Message::new_serialized(
@@ -97,14 +91,14 @@ impl Transaction {
 
 #[derive(BorshDeserialize, BorshSerialize)]
 struct ReceiverSlate {
-    // amount recipient wants
+    /// Amount recipient wants
     ask: Output,
     /// (recipient's partial blinding excess)*G
     part_excess_pubkey: Point,
     /// (secret nonce)*G
     part_nonce_pubkey: Point,
     // from build_schnorr()
-    //TODO make a newtype
+    // possibly make a newtype
     part_schnorr_scalar: [u8; 32],
 }
 
@@ -143,11 +137,11 @@ fn verify_schnorr(message: &[u8], signature: (Scalar, Point), pubkey: Point) -> 
         .update(TX_SCHNORR_CHALLENGE)
         .update(message)
         .finalize();
-    if signature.0 * Point::g().0
-        != signature.1.0 + Scalar::from_bytes_mod_order(*challenge.as_bytes()) * pubkey.0
-    {
-        bail!("Wrong signature");
-    }
+    ensure!(
+        signature.0 * Point::g().0
+            == signature.1.0 + Scalar::from_bytes_mod_order(*challenge.as_bytes()) * pubkey.0,
+        "Signature forged or arithmetic doesn't sum up"
+    );
     Ok(())
 }
 
@@ -232,9 +226,10 @@ impl Slate {
             bail!("Receiver hasn't ran response() properly");
         };
 
-        if self.change.0 != secrets.change_out.pub_out.0 {
-            bail!("Change output mismatch");
-        }
+        ensure!(
+            self.change.0 == secrets.change_out.pub_out.0,
+            "Change output mismatch"
+        );
 
         verify_schnorr(
             &Message::new_serialized(
@@ -245,7 +240,7 @@ impl Slate {
             (
                 Scalar::from_canonical_bytes(recv_slate.part_schnorr_scalar)
                     .into_option()
-                    .ok_or_else(|| anyhow::anyhow!("Scalar Serde"))?,
+                    .context("Scalar Serde")?,
                 recv_slate.part_nonce_pubkey,
             ),
             recv_slate.part_excess_pubkey,
@@ -274,7 +269,7 @@ impl Slate {
                     nonce_pubkey + recv_slate.part_nonce_pubkey,
                     *(Scalar::from_canonical_bytes(recv_slate.part_schnorr_scalar)
                         .into_option()
-                        .ok_or_else(|| anyhow::anyhow!("Scalar Serde"))?
+                        .context("Scalar Serde")?
                         + part_schnorr_scalar)
                         .as_bytes(),
                 ),
