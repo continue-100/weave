@@ -1,11 +1,10 @@
 use crate::transaction::{
     kernel::{Kernel, Message},
-    point::{Point, commit, random_scalar},
+    point::{Point, RevealedPoint, commit, random_scalar},
 };
 use anyhow::{Context, Result, bail, ensure};
 use borsh::{BorshDeserialize, BorshSerialize};
 use curve25519_dalek::{RistrettoPoint, Scalar};
-use derive_more::Add;
 use std::{
     collections::HashSet,
     ops::{Add, Sub},
@@ -46,6 +45,27 @@ impl Sub for Value {
     }
 }
 
+impl TryFrom<Scalar> for Value {
+    type Error = anyhow::Error;
+
+    fn try_from(s: Scalar) -> Result<Self, Self::Error> {
+        let bytes = s.to_bytes();
+
+        ensure!(bytes[16..].iter().all(|&b| b == 0));
+
+        let mut low = [0u8; 16];
+        low.copy_from_slice(&bytes[..16]);
+
+        Ok(Self(u128::from_le_bytes(low)))
+    }
+}
+
+impl Value {
+    fn to_scalar(self) -> Scalar {
+        Scalar::from(self.0)
+    }
+}
+
 /// Basic MimbleWimble Transaction with public spends.
 #[derive(BorshDeserialize, BorshSerialize, Debug)]
 pub struct Transaction {
@@ -61,7 +81,9 @@ impl Transaction {
         ensure!(
             self.outs
                 .iter()
-                .try_fold(RistrettoPoint::default(), |acc, o| anyhow::Ok(acc + o.0.0))?
+                .try_fold(RistrettoPoint::default(), |acc, o| anyhow::Ok(
+                    acc + o.0.0.0
+                ))?
                 - self
                     .ins
                     .iter()
@@ -150,7 +172,7 @@ impl Slate {
     /// `.1` being secrets: Partial blinding excess r_s, Schnorr nonce k_s, Change as OwnedOutput
     pub fn new(from_outs: Vec<OwnedOutput>, change: Value) -> (Self, SenderSecrets) {
         let blinding = random_scalar();
-        let pub_out = Output(commit(&Scalar::from(change.0), &blinding));
+        let pub_out = Output::from(change, blinding);
         let change_out = OwnedOutput {
             pub_out,
             blinding,
@@ -161,7 +183,7 @@ impl Slate {
         let mut r_s = blinding; // Secret
         for i in from_outs {
             r_s -= i.blinding;
-            ins.insert(Input(i.pub_out.0));
+            ins.insert(Input(i.pub_out.0.0));
         }
 
         let k_s = random_scalar();
@@ -186,7 +208,7 @@ impl Slate {
     /// Reciever reponse Slate, to be returned to sender after filling in receiver_additions.
     pub fn response(&mut self, ask: Value) -> Result<ReceiverSecrets> {
         let blinding = random_scalar();
-        let pub_out = Output(commit(&Scalar::from(ask.0), &blinding));
+        let pub_out = Output::from(ask, blinding);
         let out = OwnedOutput {
             pub_out,
             blinding,
@@ -302,7 +324,7 @@ pub struct ReceiverSecrets {
     PartialOrd,
     Ord,
     Default,
-    Add,
+    derive_more::Add,
 )]
 pub struct Input(Point);
 
@@ -318,9 +340,18 @@ pub struct Input(Point);
     PartialOrd,
     Ord,
     Default,
-    Add,
+    derive_more::Add,
 )]
-pub struct Output(Point);
+pub struct Output(RevealedPoint);
+
+impl Output {
+    fn from(value: Value, blinding: Scalar) -> Self {
+        Self(RevealedPoint(
+            commit(&value.to_scalar(), &blinding),
+            value.to_scalar(),
+        ))
+    }
+}
 
 /// Owned by wallets, state not to be transmitted
 pub struct OwnedOutput {
@@ -357,7 +388,7 @@ mod tests {
         // Sender prepares owned outputs
         let sender_blinding = random_scalar();
         let sender_value = Value(10);
-        let sender_output = Output(commit(&Scalar::from(sender_value.0), &sender_blinding));
+        let sender_output = Output::from(sender_value, sender_blinding);
         let sender_owned = OwnedOutput {
             pub_out: sender_output,
             blinding: sender_blinding,
@@ -384,7 +415,7 @@ mod tests {
     fn bad_response() {
         let sender_blinding = random_scalar();
         let sender_value = Value(10);
-        let sender_output = Output(commit(&Scalar::from(sender_value.0), &sender_blinding));
+        let sender_output = Output::from(sender_value, sender_blinding);
         let sender_owned = OwnedOutput {
             pub_out: sender_output,
             blinding: sender_blinding,
@@ -401,7 +432,7 @@ mod tests {
     fn part_excess() {
         let sender_blinding = random_scalar();
         let sender_value = Value(10);
-        let sender_output = Output(commit(&Scalar::from(sender_value.0), &sender_blinding));
+        let sender_output = Output::from(sender_value, sender_blinding);
         let sender_owned = OwnedOutput {
             pub_out: sender_output,
             blinding: sender_blinding,
@@ -425,7 +456,7 @@ mod tests {
     fn part_nonce_pubkey() {
         let sender_blinding = random_scalar();
         let sender_value = Value(10);
-        let sender_output = Output(commit(&Scalar::from(sender_value.0), &sender_blinding));
+        let sender_output = Output::from(sender_value, sender_blinding);
         let sender_owned = OwnedOutput {
             pub_out: sender_output,
             blinding: sender_blinding,

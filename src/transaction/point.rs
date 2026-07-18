@@ -4,6 +4,7 @@ use std::{
     io::{Error, ErrorKind, Write},
 };
 
+use borsh::{BorshDeserialize, BorshSerialize};
 use curve25519_dalek::{
     RistrettoPoint, Scalar, constants::RISTRETTO_BASEPOINT_POINT, ristretto::CompressedRistretto,
 };
@@ -97,6 +98,50 @@ pub fn random_scalar() -> Scalar {
     let mut bytes = [0u8; 32];
     SysRng.try_fill_bytes(&mut bytes).expect("Inaccessible RNG");
     Scalar::from_bytes_mod_order(bytes)
+}
+
+/// $(rG+vH, v)$
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, derive_more::Add, Default)]
+pub struct RevealedPoint(pub Point, pub Scalar);
+
+impl PartialOrd for RevealedPoint {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for RevealedPoint {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.0.cmp(&other.0)
+    }
+}
+
+impl BorshSerialize for RevealedPoint {
+    fn serialize<W: Write>(&self, writer: &mut W) -> std::io::Result<()> {
+        self.0.serialize(writer)?;
+        self.1.to_bytes().serialize(writer)
+    }
+}
+
+impl BorshDeserialize for RevealedPoint {
+    fn deserialize(buf: &mut &[u8]) -> std::io::Result<Self> {
+        let point = Point::deserialize(buf)?;
+        let scalar_bytes = <[u8; 32]>::deserialize(buf)?;
+        let scalar = Scalar::from_canonical_bytes(scalar_bytes)
+            .into_option()
+            .ok_or_else(|| Error::new(ErrorKind::InvalidData, "Invalid scalar bytes"))?;
+        Ok(RevealedPoint(point, scalar))
+    }
+
+    fn deserialize_reader<R: std::io::prelude::Read>(reader: &mut R) -> std::io::Result<Self> {
+        let point = Point::deserialize_reader(reader)?;
+        let mut scalar_bytes = [0u8; 32];
+        reader.read_exact(&mut scalar_bytes)?;
+        let scalar = Scalar::from_canonical_bytes(scalar_bytes)
+            .into_option()
+            .ok_or_else(|| Error::new(ErrorKind::InvalidData, "Invalid scalar bytes"))?;
+        Ok(RevealedPoint(point, scalar))
+    }
 }
 
 /// Meant to share a set of Ristretto points by lossy compression into $2^16$ buckets.
