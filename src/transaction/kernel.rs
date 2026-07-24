@@ -1,7 +1,7 @@
 use std::ops::Add;
 
 use crate::{
-    block::{Block, Version},
+    block::Version,
     transaction::{Value, point::Point},
 };
 use anyhow::Result;

@@ -151,12 +151,11 @@ pub struct PointShare {
     pub buckets: HashSet<u16>,
     pub colliding: HashSet<Point>,
 }
-pub struct Store(HashSet<Point>);
 
 impl PointShare {
     fn new(points: impl Iterator<Item = Point>) -> Self {
         let mut buckets = HashSet::new();
-        let mut seen = HashMap::<u16, Point>::new();
+        let mut seen = HashMap::new();
         let mut colliding = HashSet::new();
 
         for point in points {
@@ -182,9 +181,9 @@ impl PointShare {
         Self { buckets, colliding }
     }
 
-    pub fn recover(points: HashSet<u16>, store: Store) -> HashSet<Point> {
+    pub fn recover(points: HashSet<u16>, store: HashSet<Point>) -> HashSet<Point> {
         let mut result = HashSet::new();
-        for pt in &store.0 {
+        for pt in &store {
             let [a, b, ..] = pt.0.compress().to_bytes();
             if points.contains(&u16::from_le_bytes([a, b])) {
                 result.insert(*pt);

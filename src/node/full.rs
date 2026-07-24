@@ -66,9 +66,7 @@ impl FullStore {
         let node = self.dag.add_node(hash);
         let aggregates = Aggregate::all(&block);
 
-        let [Some(l), None, Some(r)] = block.header.ancestry else {
-            todo!("Elasticity not supported yet")
-        };
+        let [l, r] = block.header.ancestry;
 
         let l_meta = get_block_metadata(&self.set, l)?;
         let r_meta = get_block_metadata(&self.set, r)?;
@@ -311,7 +309,6 @@ mod tests {
         // Ensure genesis block is epochal for initialization in tests.
         a.header.epoch = Some(EpochDetails::default());
 
-        let (a_hash, b_hash, c_hash) = (a.hash()?, b.hash()?, c.hash()?);
         let mut store = FullStore::new(a.clone()).expect("BlockStore init");
 
         store.genesis_attach(b.clone());
@@ -320,7 +317,7 @@ mod tests {
         let mut child_ab = Block::default();
         child_ab.header.height = 1;
         child_ab.header.timestamp = 1.into();
-        child_ab.header.ancestry = [Some(a_hash), None, Some(b_hash)];
+        child_ab.header.ancestry = [a.hash()?, b.hash()?];
 
         assert!(store.attach(child_ab.clone(), Work::from(0u32)).is_ok());
 
@@ -328,7 +325,7 @@ mod tests {
         child_bc.header.height = 1;
         child_bc.header.timestamp = 1.into();
         child_bc.header.nonce = 1;
-        child_bc.header.ancestry = [Some(b_hash), None, Some(c_hash)];
+        child_bc.header.ancestry = [b.hash()?, c.hash()?];
 
         assert!(store.attach(child_bc.clone(), Work::from(0u32)).is_ok());
 
@@ -336,7 +333,7 @@ mod tests {
         child_ca.header.height = 1;
         child_ca.header.timestamp = 1.into();
         child_ca.header.nonce = 2;
-        child_ca.header.ancestry = [Some(c_hash), None, Some(a_hash)];
+        child_ca.header.ancestry = [c.hash()?, a.hash()?];
 
         assert!(store.attach(child_ca.clone(), Work::from(0u32)).is_ok());
 
@@ -353,9 +350,8 @@ mod tests {
         grandchild.header.height = 1;
         grandchild.header.timestamp = 1.into();
         grandchild.header.ancestry = [
-            Some(child_ab.hash().expect("Wrong child_ab")),
-            None,
-            Some(child_bc.hash().expect("Wrong child_bc")),
+            child_ab.hash().expect("Wrong child_ab"),
+            child_bc.hash().expect("Wrong child_bc"),
         ];
         dbg!(petgraph::dot::Dot::new(&store.dag));
         assert!(store.attach(grandchild.clone(), Work::from(1u32)).is_ok());
@@ -365,9 +361,8 @@ mod tests {
         forkchild.header.timestamp = 1.into();
         forkchild.header.nonce = 1;
         forkchild.header.ancestry = [
-            Some(child_ab.hash().expect("Wrong child_ab")),
-            None,
-            Some(child_bc.hash().expect("Wrong child_bc")),
+            child_ab.hash().expect("Wrong child_ab"),
+            child_bc.hash().expect("Wrong child_bc"),
         ];
         assert!(store.attach(forkchild, Work::from(0u32)).is_ok());
 

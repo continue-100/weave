@@ -26,10 +26,10 @@ impl Block {
 
 pub type Height = u64;
 
-#[derive(BorshDeserialize, BorshSerialize, Clone, Debug, PartialEq, Eq)]
+#[derive(BorshDeserialize, BorshSerialize, Clone, Debug, PartialEq, Eq, Default)]
 pub struct Header {
     // Graph
-    pub ancestry: [Option<WHash>; 3],
+    pub ancestry: [WHash; 2],
     pub epoch: Option<EpochDetails>,
     pub elastic: Option<ElasticBlock>,
 
@@ -52,22 +52,6 @@ pub enum ElasticBlock {
     ExpansionRatifier,
     ContractionIgniter,
     ContractionRatifier,
-}
-
-#[cfg(debug_assertions)]
-impl Default for Header {
-    fn default() -> Self {
-        Self {
-            ancestry: [None; 3],
-            version: Version::default(),
-            timestamp: Time::default(),
-            height: 0,
-            epoch: Some(EpochDetails::default()),
-            elastic: None,
-            nonce: 0,
-            percolated: Kernel::default(),
-        }
-    }
 }
 
 #[derive(BorshDeserialize, BorshSerialize, Clone, Copy, Debug, Eq, Hash, PartialEq)]
