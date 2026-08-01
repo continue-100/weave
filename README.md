@@ -1,3 +1,7 @@
+Abandoned. Perhaps can fix with MW Atomic Coins' exclusivity cert between frontiers, keeping track of each block's coin count without committing to anything.
+
+---
+
 # Weave
 
 Weave is a protocol that produces blocks in a regular helical cylinder lattice. All state is propagated to the entire network via mostly kernels, but no node needs to have the entire state.
