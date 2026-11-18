@@ -45,7 +45,7 @@ pub struct Header {
     pub percolated: Kernel,
 }
 
-/// See ![Types of elastic deforms](../doc/img/elastic.webp).
+/// See ![Types of elastic deforms](../doc/old/img/elastic.webp).
 #[derive(BorshDeserialize, BorshSerialize, Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ElasticBlock {
     ExpansionIgniter,

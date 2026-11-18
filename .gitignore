@@ -2,4 +2,5 @@
 /randomx
 .vscode/
 Cargo.lock
-doc/
+doc/**/.lake/
+doc/**/lake-manifest.json

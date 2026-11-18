@@ -1,0 +1,3 @@
+The future holds the complete mwac.v2, with a lossy transaction algebra that condenses the state transition into a $O(1)$ or near. The intuition is that a bounded DAG such as this makes it easier for ZKPs to operate in. Each partial node not having to download the entire chains deltas to verify its evolution is also an useful primitive, hopefully.
+## Accumulator
+$(\sum \text{Hash}(P_i), A, n) + \underbrace{(\text{Hash}(P_n), P_n, 1)}_\text{unit}$ is a singular state update, which is more generally: $$ (\sum_n \text{Hash}(P_i), A, n) + (\sum_m \text{Hash}(P_i), B, m) = (\sum_n \text{Hash}(P_i) + \sum_m \text{Hash}(P_i), A + B, n + m)$$

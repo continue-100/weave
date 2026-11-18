@@ -14,4 +14,4 @@ Intra-strand transactions confirm quickly, while cross-strand transactions that 
 This is a proof of concept that is meant to tutor me, not to be taken seriously unless someone finds a solution to the range proof problem.
 
 ---
-For more, visit [the docs](doc/index.md).
+For more, visit [the docs](doc/new/weave.v2.md).
