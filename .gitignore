@@ -4,3 +4,5 @@
 Cargo.lock
 doc/**/.lake/
 doc/**/lake-manifest.json
+doc/.obsidian/
+doc/.trash/
