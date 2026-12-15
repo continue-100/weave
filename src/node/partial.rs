@@ -1,5 +1,9 @@
-use crate::block::{Aggregate, Block, WHash};
+use crate::{
+    block::{Aggregate, Block},
+    hash::zero_hash,
+};
 use anyhow::{Context, Ok, Result, bail, ensure};
+use blake3::Hash;
 use std::collections::{HashMap, HashSet};
 
 /// Part of the right-to-left-flowing strand,
@@ -7,15 +11,15 @@ use std::collections::{HashMap, HashSet};
 /// This strand is the Nakamoto chain.
 struct LeftBlockMetadata {
     /// None at oldest known block.
-    parent: WHash,
+    parent: Hash,
     block: Block,
     aggregates: Aggregate,
-    children: HashSet<WHash>,
+    children: HashSet<Hash>,
     /// None if block isn't the intersection.
     /// Some variant carries entire right strand till next intersection.
-    right_strand: Option<Vec<WHash>>,
+    right_strand: Option<Vec<Hash>>,
     /// Both strands last intersected here for the chain this block is in.
-    last_intersection: WHash,
+    last_intersection: Hash,
 }
 
 /// Part of the left-to-right-flowing strand,
@@ -23,18 +27,18 @@ struct LeftBlockMetadata {
 struct RightBlockMetadata {
     block: Block,
     aggregates: Aggregate,
-    last_intersection: WHash,
+    last_intersection: Hash,
 }
 
 struct PartStore {
-    chain_start: WHash,
-    left_blocks: HashMap<WHash, LeftBlockMetadata>,
-    right_blocks: HashMap<WHash, RightBlockMetadata>,
-    /// Sorted by work done, ascending.
-    tips: Vec<WHash>,
+    chain_start: Hash,
+    left_blocks: HashMap<Hash, LeftBlockMetadata>,
+    right_blocks: HashMap<Hash, RightBlockMetadata>,
+    /// Sorted by height, ascending.
+    tips: Vec<Hash>,
     /// Genesis doesn't start with an interection block.
     /// No LeftBlockMetaData has this in `right_strand`, it must be stored independently.
-    genesis_right_segment: Vec<WHash>,
+    genesis_right_segment: Vec<Hash>,
 }
 
 impl PartStore {
@@ -48,7 +52,7 @@ impl PartStore {
         );
 
         let len = left_strand.len();
-        let hashes: Vec<WHash> = left_strand
+        let hashes: Vec<Hash> = left_strand
             .iter()
             .map(|b| b.hash())
             .collect::<Result<Vec<_>>>()?;
@@ -64,7 +68,7 @@ impl PartStore {
                         aggregates: Aggregate::all(&block),
                         children: HashSet::from([hashes[0]]),
                         right_strand: None,
-                        last_intersection: WHash::default(),
+                        last_intersection: zero_hash(),
                         block,
                     },
                 );
@@ -88,7 +92,7 @@ impl PartStore {
                         aggregates: Aggregate::all(&block),
                         children: HashSet::from([hashes[i + 1]]),
                         right_strand: None,
-                        last_intersection: WHash::default(),
+                        last_intersection: zero_hash(),
                         block,
                     },
                 );
@@ -104,7 +108,7 @@ impl PartStore {
                 i.hash()?,
                 RightBlockMetadata {
                     block: i,
-                    last_intersection: WHash::default(),
+                    last_intersection: zero_hash(),
                     aggregates,
                 },
             );
@@ -216,7 +220,7 @@ impl PartStore {
         Ok(())
     }
 
-    fn walk_up_left(&self, from: WHash) -> Result<impl Iterator<Item = WHash>> {
+    fn walk_up_left(&self, from: Hash) -> Result<impl Iterator<Item = Hash>> {
         anyhow::Ok(std::iter::successors(
             Some(self.left_blocks.get(&from).context("Bad arguments")?.parent),
             |i| self.left_blocks.get(i).map(|block| block.parent),
